@@ -2,329 +2,79 @@ import SwiftUI
 import UIKit
 import AVFoundation
 
-private struct RemoteThemeEnvelope: Decodable {
-    let theme: RemoteThemeConfig?
-}
+// MARK: - Theme configuration
+private struct RemoteThemeEnvelope: Decodable { let theme: RemoteThemeConfig? }
 
 private struct RemoteThemeConfig: Codable {
-    var showDeviceStatus: Bool?
-    var showLaunchGame: Bool?
-    var showCleaner: Bool?
-    var showSystemFooter: Bool?
-    var showGameCard: Bool?
-    var showAimCategory: Bool?
-    var showModCategory: Bool?
-    var showLocationCategory: Bool?
-    var gameTitle: String?
-    var gameBundleLabel: String?
-    var gameURLScheme: String?
-    var musicEnabled: Bool?
-    var musicVolume: Double?
-    var announcementEnabled: Bool?
-    var announcement: String?
-    var musicURL: String?
-    var title: String?
-    var subtitle: String?
-    var backgroundURL: String?
-    var backgroundType: String?
-    var homeBackgroundURL: String?
-    var homeBackgroundType: String?
-    var featuresBackgroundURL: String?
-    var featuresBackgroundType: String?
-    var settingsBackgroundURL: String?
-    var settingsBackgroundType: String?
     var accent: String?
-    var overlay: Double?
-    var cardOpacity: Double?
-    var tabHome: String?
-    var tabFeatures: String?
-    var tabSettings: String?
-    var patchTitle: String?
-    var patchNames: [String: String]?
-    var patchAimNote: String?
-    var patchModNote: String?
-    var patchLocationNote: String?
-    var order: [String]?
     var cardColor: String?
     var cardBorderColor: String?
     var primaryTextColor: String?
     var secondaryTextColor: String?
-    var patchOffTrackColor: String?
-    var patchOffKnobColor: String?
-    var patchOnTrackColor: String?
-    var patchOnKnobColor: String?
-    var cardCornerRadius: Double?
-    var cardBorderWidth: Double?
-    var patchSwitchWidth: Double?
-    var patchSwitchHeight: Double?
     var backgroundColor: String?
-    var backgroundOverlayColor: String?
-    var buttonColor: String?
-    var buttonTextColor: String?
-    var iconColor: String?
     var tabBarColor: String?
     var tabBarBorderColor: String?
-    var cardShape: String?
-    var buttonCornerRadius: Double?
-    var cardPadding: Double?
-    var sectionSpacing: Double?
-    var cardShadowRadius: Double?
-    var cardShadowColor: String?
+    var tabHome: String?
+    var tabFeatures: String?
+    var tabSettings: String?
+    var title: String?
+    var subtitle: String?
 }
 
 @MainActor
 private final class RemoteAppTheme: ObservableObject {
     static let shared = RemoteAppTheme()
     @Published private(set) var config = RemoteThemeConfig()
-    private let endpoint = WorkerEndpoint.url("/v2/theme")
-    private let cacheKey = "remote_app_theme_v1"
 
-    private init() {
-        if let data = UserDefaults.standard.data(forKey: cacheKey),
-           let cached = try? JSONDecoder().decode(RemoteThemeConfig.self, from: data) {
-            config = cached
-            AudioManager.shared.applyRemoteSettings(enabled: cached.musicEnabled ?? true, volume: cached.musicVolume ?? 0.5, url: cached.musicURL)
-        }
-        Task { await refresh() }
-    }
-
-    func refresh() async {
-        do {
-            let (data, response) = try await URLSession.shared.data(from: endpoint)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
-            let payload = try JSONDecoder().decode(RemoteThemeEnvelope.self, from: data)
-            guard let latest = payload.theme else { return }
-            config = latest
-            AudioManager.shared.applyRemoteSettings(enabled: latest.musicEnabled ?? true, volume: latest.musicVolume ?? 0.5, url: latest.musicURL)
-            if let cached = try? JSONEncoder().encode(latest) {
-                UserDefaults.standard.set(cached, forKey: cacheKey)
-            }
-        } catch {
-            print("Remote theme refresh failed: \(error)")
-        }
-    }
-}
-
-private func remoteCardShape(_ config: RemoteThemeConfig) -> RoundedRectangle {
-    let radius: CGFloat
-    switch config.cardShape ?? "rounded" {
-    case "square": radius = 0
-    case "capsule": radius = 999
-    default: radius = CGFloat(min(48, max(0, config.cardCornerRadius ?? 16)))
-    }
-    return RoundedRectangle(cornerRadius: radius, style: .continuous)
-}
-private func remoteCardFill(_ config: RemoteThemeConfig) -> Color {
-    Color(remoteHex: config.cardColor ?? "#ffffff")
-        .opacity(min(1, max(0, config.cardOpacity ?? 0.1)))
-}
-private func remoteCardBorder(_ config: RemoteThemeConfig) -> Color {
-    Color(remoteHex: config.cardBorderColor ?? "#ffffff")
-}
-private func remotePrimaryText(_ config: RemoteThemeConfig) -> Color {
-    Color(remoteHex: config.primaryTextColor ?? "#ffffff")
-}
-private func remoteSecondaryText(_ config: RemoteThemeConfig) -> Color {
-    Color(remoteHex: config.secondaryTextColor ?? "#b3b3b3")
-}
-private func remoteButtonShape(_ config: RemoteThemeConfig) -> RoundedRectangle {
-    RoundedRectangle(cornerRadius: CGFloat(min(48, max(0, config.buttonCornerRadius ?? 16))), style: .continuous)
-}
-private func remoteCardBorderWidth(_ config: RemoteThemeConfig) -> CGFloat {
-    CGFloat(min(8, max(0, config.cardBorderWidth ?? 0.7)))
-}
-private func remoteCardPadding(_ config: RemoteThemeConfig) -> CGFloat {
-    CGFloat(min(32, max(4, config.cardPadding ?? 16)))
-}
-private func remoteCardShadow(_ config: RemoteThemeConfig) -> (Color, CGFloat) {
-    let radius = CGFloat(min(30, max(0, config.cardShadowRadius ?? 0)))
-    return (Color(remoteHex: config.cardShadowColor ?? "#000000").opacity(radius > 0 ? 0.45 : 0), radius)
-}
-
-private func playableThemeVideoURL(_ originalURL: URL) -> URL {
-    var components = URLComponents(url: WorkerEndpoint.url("/v2/theme/media"), resolvingAgainstBaseURL: false)
-    components?.queryItems = [URLQueryItem(name: "url", value: originalURL.absoluteString)]
-    return components?.url ?? originalURL
-}
-
-private struct LoopingBackgroundVideo: UIViewRepresentable {
-    let url: URL
-
-    final class PlayerView: UIView {
-        override class var layerClass: AnyClass { AVPlayerLayer.self }
-        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-    }
-
-    final class Coordinator {
-        var player: AVQueuePlayer?
-        var looper: AVPlayerLooper?
-        var currentURL: URL?
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> PlayerView {
-        let view = PlayerView()
-        view.backgroundColor = .clear
-        view.playerLayer.backgroundColor = UIColor.clear.cgColor
-        view.playerLayer.videoGravity = .resizeAspectFill
-        configure(view, coordinator: context.coordinator)
-        return view
-    }
-
-    func updateUIView(_ view: PlayerView, context: Context) {
-        if context.coordinator.currentURL != url {
-            configure(view, coordinator: context.coordinator)
-        }
-    }
-
-    private func configure(_ view: PlayerView, coordinator: Coordinator) {
-        coordinator.player?.pause()
-        coordinator.looper = nil
-        let item = AVPlayerItem(url: url)
-        let queue = AVQueuePlayer()
-        queue.isMuted = true
-        queue.actionAtItemEnd = .none
-        coordinator.player = queue
-        coordinator.looper = AVPlayerLooper(player: queue, templateItem: item)
-        coordinator.currentURL = url
-        view.playerLayer.player = queue
-        queue.play()
-    }
-
-    static func dismantleUIView(_ view: PlayerView, coordinator: Coordinator) {
-        coordinator.player?.pause()
-        view.playerLayer.player = nil
-        coordinator.looper = nil
-        coordinator.player = nil
-    }
+    private init() {}
 }
 
 private extension Color {
     init(remoteHex: String?) {
-        let raw = (remoteHex ?? "#ffffff").trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let raw = (remoteHex ?? "#FFFFFF").trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         let value = UInt64(raw, radix: 16) ?? 0xFFFFFF
-        self.init(
-            .sRGB,
-            red: Double((value >> 16) & 0xFF) / 255,
-            green: Double((value >> 8) & 0xFF) / 255,
-            blue: Double(value & 0xFF) / 255,
-            opacity: 1
-        )
+        self.init(.sRGB,
+                  red: Double((value >> 16) & 0xFF) / 255,
+                  green: Double((value >> 8) & 0xFF) / 255,
+                  blue: Double(value & 0xFF) / 255,
+                  opacity: 1)
     }
 }
 
-// MARK: - QUẢN LÝ NHẠC NỀN
-@MainActor
-final class AudioManager: ObservableObject {
-    static let shared = AudioManager()
-    private var player: AVAudioPlayer?
-    private var remoteURL: URL?
-    private var remoteEnabled = true
-    private var remoteVolume: Float = 0.5
-    private var loadTask: Task<Void, Never>?
-
-    @Published var isPlaying: Bool = UserDefaults.standard.bool(forKey: "background_music_enabled") {
-        didSet {
-            UserDefaults.standard.set(isPlaying, forKey: "background_music_enabled")
-            if isPlaying && remoteEnabled { play() } else { stop() }
-        }
-    }
-
-    init() { }
-
-    func applyRemoteSettings(enabled: Bool, volume: Double, url: String?) {
-        remoteEnabled = enabled
-        remoteVolume = Float(min(1, max(0, volume)))
-        let nextURL = URL(string: url ?? "").flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
-        let changedURL = remoteURL != nextURL
-        remoteURL = nextURL
-        player?.volume = remoteVolume
-        guard remoteEnabled else { stop(); return }
-        if isPlaying && (changedURL || player == nil) { play() }
-    }
-
-    func play() {
-        guard remoteEnabled else { return }
-        loadTask?.cancel()
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch { print("Lỗi cấu hình âm thanh: \\(error)") }
-
-        if let url = remoteURL {
-            loadTask = Task { [weak self] in
-                do {
-                    let (data, response) = try await URLSession.shared.data(from: url)
-                    guard let self, !Task.isCancelled,
-                          (response as? HTTPURLResponse)?.statusCode == 200 else { return }
-                    let audio = try AVAudioPlayer(data: data)
-                    audio.numberOfLoops = -1
-                    audio.volume = self.remoteVolume
-                    audio.prepareToPlay()
-                    self.player?.stop()
-                    self.player = audio
-                    audio.play()
-                } catch {
-                    print("Không tải được nhạc nền từ máy chủ: \\(error)")
-                }
-            }
-            return
-        }
-
-        guard let url = Bundle.main.url(forResource: "background_music", withExtension: "mp3") else { return }
-        do {
-            player = try AVAudioPlayer(contentsOf: url)
-            player?.numberOfLoops = -1
-            player?.volume = remoteVolume
-            player?.play()
-        } catch { print("Lỗi phát nhạc: \\(error)") }
-    }
-
-    func stop() {
-        loadTask?.cancel()
-        player?.stop()
-    }
+private func primaryText(_ theme: RemoteThemeConfig) -> Color {
+    Color(remoteHex: theme.primaryTextColor ?? "#FFFFFF")
 }
 
-// MARK: - CẤU HÌNH TABBAR
-private func configureTabBarAppearance(theme: RemoteThemeConfig = RemoteThemeConfig()) {
-    func uiColor(_ hex: String?, fallback: UIColor) -> UIColor {
-        let raw = (hex ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        guard let value = UInt64(raw, radix: 16), raw.count == 6 else { return fallback }
-        return UIColor(
-            red: CGFloat((value >> 16) & 0xFF) / 255,
-            green: CGFloat((value >> 8) & 0xFF) / 255,
-            blue: CGFloat(value & 0xFF) / 255,
-            alpha: 1
-        )
-    }
+private func secondaryText(_ theme: RemoteThemeConfig) -> Color {
+    Color(remoteHex: theme.secondaryTextColor ?? "#A6AFBF")
+}
+
+private func accentColor(_ theme: RemoteThemeConfig) -> Color {
+    Color(remoteHex: theme.accent ?? "#39D98A")
+}
+
+private func configureTabBarAppearance() {
     let appearance = UITabBarAppearance()
     appearance.configureWithOpaqueBackground()
-    appearance.backgroundColor = uiColor(theme.tabBarColor ?? theme.backgroundColor, fallback: .black)
-    appearance.shadowColor = uiColor(theme.tabBarBorderColor, fallback: UIColor.white.withAlphaComponent(0.12))
-    let itemAppearance = UITabBarItemAppearance()
-    let normalText = uiColor(theme.secondaryTextColor, fallback: UIColor.white.withAlphaComponent(0.5))
-    let selectedText = uiColor(theme.primaryTextColor, fallback: .white)
-    itemAppearance.normal.iconColor = normalText
-    itemAppearance.normal.titleTextAttributes = [.foregroundColor: normalText]
-    itemAppearance.selected.iconColor = selectedText
-    itemAppearance.selected.titleTextAttributes = [.foregroundColor: selectedText]
-    appearance.stackedLayoutAppearance = itemAppearance
-    appearance.inlineLayoutAppearance = itemAppearance
-    appearance.compactInlineLayoutAppearance = itemAppearance
+    appearance.backgroundColor = .clear
+    appearance.shadowColor = UIColor.white.withAlphaComponent(0.10)
+
+    let item = UITabBarItemAppearance()
+    item.normal.iconColor = UIColor.white.withAlphaComponent(0.55)
+    item.normal.titleTextAttributes = [.foregroundColor: UIColor.white.withAlphaComponent(0.55)]
+    item.selected.iconColor = UIColor.systemGreen
+    item.selected.titleTextAttributes = [.foregroundColor: UIColor.systemGreen]
+
+    appearance.stackedLayoutAppearance = item
+    appearance.inlineLayoutAppearance = item
+    appearance.compactInlineLayoutAppearance = item
     UITabBar.appearance().standardAppearance = appearance
-    if #available(iOS 15.0, *) { UITabBar.appearance().scrollEdgeAppearance = appearance }
+    if #available(iOS 15.0, *) {
+        UITabBar.appearance().scrollEdgeAppearance = appearance
+    }
 }
 
-func loadImageFromBundle(named name: String) -> Image {
-    if let url = Bundle.main.url(forResource: name, withExtension: "jpg"), let uiImage = UIImage(contentsOfFile: url.path) { return Image(uiImage: uiImage) }
-    if let url = Bundle.main.url(forResource: name, withExtension: "JPG"), let uiImage = UIImage(contentsOfFile: url.path) { return Image(uiImage: uiImage) }
-    if let uiImage = UIImage(named: name) { return Image(uiImage: uiImage) }
-    return Image(systemName: "photo")
-}
-
-// MARK: - CONTENT VIEW
+// MARK: - Main content
 struct ContentView: View {
     @EnvironmentObject private var licenseManager: LicenseManager
 
@@ -333,280 +83,179 @@ struct ContentView: View {
     }
 }
 
-// MARK: - MAIN CONTENT VIEW (3 TAB TIẾN ĐẠT)
 private struct LicensedContentView: View {
     @EnvironmentObject private var appState: AppState
-    @ObservedObject private var remoteTheme = RemoteAppTheme.shared
-    @ObservedObject private var licenseManager: LicenseManager
-
     @StateObject private var patchStore: PatchProjectStore
+    @ObservedObject private var theme = RemoteAppTheme.shared
+    @ObservedObject private var licenseManager: LicenseManager
     @State private var selectedTab = 0
 
     init(licenseManager: LicenseManager) {
         _licenseManager = ObservedObject(wrappedValue: licenseManager)
-        _patchStore = StateObject(
-            wrappedValue: PatchProjectStore(
-                licenseManager: licenseManager
-            )
-        )
-    }
-
-    var body: some View {
-        TabView(selection: $selectedTab) {
-            HomeView(licenseManager: licenseManager, patchStore: patchStore)
-                .tabItem {
-                    Label(remoteTheme.config.tabHome ?? "Trang chủ", systemImage: "house")
-                }
-                .tag(0)
-
-            FeaturesView(patchStore: patchStore)
-                .tabItem {
-                    Label(remoteTheme.config.tabFeatures ?? "Tính năng", systemImage: "square.grid.2x2")
-                }
-                .tag(1)
-
-            SettingsView()
-                .tabItem {
-                    Label(remoteTheme.config.tabSettings ?? "Cài đặt", systemImage: "gearshape")
-                }
-                .tag(2)
-        }
-        .accentColor(Color(remoteHex: remoteTheme.config.accent))
-        .preferredColorScheme(.dark)
-        .toolbarBackground(.visible, for: .tabBar)
-        .toolbarBackground(Color(remoteHex: remoteTheme.config.tabBarColor ?? remoteTheme.config.backgroundColor ?? "#000000"), for: .tabBar)
-        .onAppear {
-            configureTabBarAppearance(theme: remoteTheme.config)
-            appState.detectSupport()
-            Task { await remoteTheme.refresh() }
-        }
-        .onChange(of: remoteTheme.config.tabBarColor) { _ in
-            configureTabBarAppearance(theme: remoteTheme.config)
-        }
-        .onChange(of: remoteTheme.config.tabBarBorderColor) { _ in
-            configureTabBarAppearance(theme: remoteTheme.config)
-        }
-        .onChange(of: remoteTheme.config.primaryTextColor) { _ in
-            configureTabBarAppearance(theme: remoteTheme.config)
-        }
-        .onChange(of: remoteTheme.config.secondaryTextColor) { _ in
-            configureTabBarAppearance(theme: remoteTheme.config)
-        }
-        .sheet(
-            item: $patchStore.passwordRequest,
-            onDismiss: patchStore.cancelUnlock
-        ) { _ in
-            PatchUnlockPrompt(store: patchStore)
-        }
-    }
-}
-
-// MARK: - TRANG CHỦ
-struct HomeView: View {
-    @EnvironmentObject private var appState: AppState
-    @ObservedObject var licenseManager: LicenseManager
-    @ObservedObject private var remoteTheme = RemoteAppTheme.shared
-    @Environment(\.scenePhase) private var scenePhase
-    @ObservedObject var patchStore: PatchProjectStore
-    @State private var showCleaner = false
-    @State private var showUnlock = false // Đã thêm biến này
-
-    private var homeComponentOrder: [String] {
-        let defaults = ["status", "launch", "clean", "footer"]
-        let allowed = Set(defaults)
-        let configured = (remoteTheme.config.order ?? defaults).filter { allowed.contains($0) }
-        return configured + defaults.filter { !configured.contains($0) }
+        _patchStore = StateObject(wrappedValue: PatchProjectStore(licenseManager: licenseManager))
     }
 
     var body: some View {
         ZStack {
-            Color(remoteHex: remoteTheme.config.backgroundColor ?? "#000000").ignoresSafeArea()
-            GeometryReader { proxy in
-                Group {
-                    if let raw = remoteTheme.config.homeBackgroundURL ?? remoteTheme.config.backgroundURL,
-                       let url = URL(string: raw), url.scheme?.lowercased() == "https" {
-                        if (remoteTheme.config.homeBackgroundType ?? remoteTheme.config.backgroundType) == "video" {
-                            ZStack {
-                                loadImageFromBundle(named: "background_home").resizable().scaledToFill()
-                                LoopingBackgroundVideo(url: playableThemeVideoURL(url))
-                            }
-                        } else {
-                            AsyncImage(url: url) { image in
-                                image.resizable().scaledToFill()
-                            } placeholder: {
-                                loadImageFromBundle(named: "background_home").resizable().scaledToFill()
-                            }
-                        }
-                    } else {
-                        loadImageFromBundle(named: "background_home").resizable().scaledToFill()
-                    }
-                }
-                .frame(width: proxy.size.width, height: proxy.size.height).clipped()
-            }.ignoresSafeArea()
-            Color(remoteHex: remoteTheme.config.backgroundOverlayColor ?? "#000000").opacity(min(0.95, max(0, remoteTheme.config.overlay ?? 0.2))).ignoresSafeArea()
+            LinearGradient(
+                colors: [Color(red: 0.055, green: 0.085, blue: 0.14), .black],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
 
+            TabView(selection: $selectedTab) {
+                HomeView(licenseManager: licenseManager, patchStore: patchStore)
+                    .tabItem {
+                        Label(theme.config.tabHome ?? "Trang chủ", systemImage: "house.fill")
+                    }
+                    .tag(0)
+
+                FeaturesView(patchStore: patchStore)
+                    .tabItem {
+                        Label(theme.config.tabFeatures ?? "Tính năng", systemImage: "square.grid.2x2.fill")
+                    }
+                    .tag(1)
+
+                SettingsView()
+                    .tabItem {
+                        Label(theme.config.tabSettings ?? "Cài đặt", systemImage: "gearshape.fill")
+                    }
+                    .tag(2)
+            }
+            .tint(accentColor(theme.config))
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            configureTabBarAppearance()
+            appState.detectSupport()
+        }
+    }
+}
+
+// MARK: - Home
+struct HomeView: View {
+    @EnvironmentObject private var appState: AppState
+    @ObservedObject var licenseManager: LicenseManager
+    @ObservedObject var patchStore: PatchProjectStore
+
+    @State private var showCleaner = false
+    @State private var showUnlock = false
+
+    var body: some View {
+        NavigationStack {
             ScrollView(showsIndicators: false) {
-                VStack(spacing: CGFloat(min(40, max(4, remoteTheme.config.sectionSpacing ?? 18)))) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(remoteTheme.config.title ?? "TIENDAT").font(.system(size: 25, weight: .black, design: .rounded)).tracking(3).foregroundStyle(remotePrimaryText(remoteTheme.config))
-                            Text(remoteTheme.config.subtitle ?? "PATCH CONTROL CENTER").font(.system(size: 10, weight: .bold, design: .rounded)).tracking(1.7).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.8))
-                        }
-                        Spacer()
-                    }
-                    if remoteTheme.config.announcementEnabled == true,
-                       let announcement = remoteTheme.config.announcement?.trimmingCharacters(in: .whitespacesAndNewlines),
-                       !announcement.isEmpty {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "megaphone.fill")
-                                .foregroundStyle(Color(remoteHex: remoteTheme.config.iconColor ?? remoteTheme.config.accent))
-                            Text(announcement)
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                .foregroundStyle(remotePrimaryText(remoteTheme.config))                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(12)
-                        .background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(remoteHex: remoteTheme.config.accent).opacity(0.5), lineWidth: 0.8))
-                    }
-                    
-                    // NÚT UNLOCK KERNEL
+                VStack(spacing: 16) {
+                    header
+
                     if appState.needsUnlock {
                         Button {
                             showUnlock = true
                         } label: {
-                            HStack {
-                                Image(systemName: "lock.open.fill").font(.title3)
-                                Text("MỞ KHÓA SANDBOX (KERNEL)").font(.system(size: 13, weight: .black, design: .rounded)).tracking(1)
-                            }
-                             .foregroundStyle(Color(remoteHex: remoteTheme.config.buttonTextColor ?? "#000000"))
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                             .background(Color(remoteHex: remoteTheme.config.buttonColor ?? "#22c55e"), in: remoteButtonShape(remoteTheme.config))
-                            .shadow(color: .green.opacity(0.5), radius: 10, x: 0, y: 5)
+                            Label("Mở khoá Sandbox", systemImage: "lock.open.fill")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(Color.green, in: RoundedRectangle(cornerRadius: 16))
+                                .foregroundStyle(.black)
                         }
-                        .buttonStyle(.plain)
                     }
 
-                    ForEach(homeComponentOrder, id: \.self) { key in
-                        homeComponent(key)
+                    statusCard
+                    launchCard
+
+                    Button {
+                        showCleaner = true
+                    } label: {
+                        Label("Clean Cache & Temp", systemImage: "trash.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                            .foregroundStyle(.white)
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.12)))
                     }
                 }
-                .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 28)
+                .padding(20)
             }
+            .background(
+                LinearGradient(colors: [Color(red: 0.055, green: 0.085, blue: 0.14), .black],
+                               startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            )
+            .navigationBarHidden(true)
         }
         .sheet(isPresented: $showCleaner) { CleanerView() }
-        .sheet(isPresented: $showUnlock) {
-            NavigationStack {
-                UnlockView()
-            }
-        }
-        .onChange(of: scenePhase) { phase in
-            if phase == .active {
-                Task { await remoteTheme.refresh() }
-            }
-        }
+        .sheet(isPresented: $showUnlock) { NavigationStack { UnlockView() } }
     }
 
-    @ViewBuilder
-    private func homeComponent(_ key: String) -> some View {
-        switch key {
-        case "status":
-            if remoteTheme.config.showDeviceStatus != false {
-                VStack(spacing: 0) {
-                    Label("DEVICE STATUS", systemImage: "shield.lefthalf.filled")
-                        .font(.system(size: 12, weight: .black, design: .rounded))
-                        .tracking(1.4).foregroundStyle(remotePrimaryText(remoteTheme.config))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    statusRow(icon: "apple.logo", title: "iOS", value: AppInfo.osVersion)
-                    statusRow(icon: "iphone", title: "Device", value: AppInfo.displayMachineName)
-                    statusRow(icon: "checkmark.seal.fill", title: "Support", value: appState.isSupported ? "SUPPORTED" : "UNSUPPORTED", color: appState.isSupported ? .green : .red)
-                    statusRow(icon: "key.fill", title: "License Key", value: licenseManager.isLicensed ? "ĐANG HOẠT ĐỘNG" : licenseManager.licenseStatus, color: licenseManager.isLicensed ? .green : .red)
-                    statusRow(icon: "calendar", title: "Hạn sử dụng", value: licenseExpiryText, color: licenseManager.expiresAt.map { $0 > Date() ? .white : .red } ?? .green)
-                }
-                .padding(remoteCardPadding(remoteTheme.config))
-                .background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config))
-                .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                .overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("TIENDAT")
+                .font(.system(size: 27, weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+            Text("PATCH CONTROL CENTER")
+                .font(.caption.bold())
+                .tracking(1.4)
+                .foregroundStyle(.white.opacity(0.55))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 4)
+    }
+
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("DEVICE STATUS", systemImage: "shield.checkered")
+                .font(.caption.bold())
+                .foregroundStyle(.green)
+
+            statusRow("iOS", AppInfo.osVersion, icon: "apple.logo")
+            statusRow("Device", AppInfo.displayMachineName, icon: "iphone")
+            statusRow("Support", appState.isSupported ? "SUPPORTED" : "UNSUPPORTED",
+                      icon: "checkmark.seal.fill",
+                      valueColor: appState.isSupported ? .green : .red)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.10)))
+    }
+
+    private var launchCard: some View {
+        Button {
+            openGame(scheme: "freefirevn")
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("LAUNCH GAME", systemImage: "arrow.up.forward.app.fill")
+                    .font(.caption.bold())
+                    .foregroundStyle(.green)
+                Text("Free Fire VN")
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+                Text("com.garena.ffvn")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.55))
             }
-        case "launch":
-            if remoteTheme.config.showLaunchGame != false {
-                VStack(alignment: .leading, spacing: 12) {
-                    Label("LAUNCH GAME", systemImage: "arrow.up.forward.app.fill")
-                        .font(.system(size: 12, weight: .black, design: .rounded))
-                        .tracking(1.4).foregroundStyle(remotePrimaryText(remoteTheme.config))
-                    Button { openGame(scheme: remoteTheme.config.gameURLScheme ?? "freefirevn") } label: {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Image(systemName: "arrow.up.right.square.fill")
-                                .font(.system(size: 18, weight: .bold)).foregroundStyle(remotePrimaryText(remoteTheme.config))
-                            Text(remoteTheme.config.gameTitle ?? "Free Fire VN")
-                                .font(.system(size: 13, weight: .black, design: .rounded)).foregroundStyle(remotePrimaryText(remoteTheme.config))
-                            Text(remoteTheme.config.gameBundleLabel ?? "com.garena.ffvn")
-                                .font(.system(size: 10, weight: .medium, design: .rounded)).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.5))
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading).padding(.horizontal, 14)
-                        .background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config))
-                        .overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                    }.buttonStyle(.plain)
-                }
-            }
-        case "clean":
-            if remoteTheme.config.showCleaner != false {
-                Button { showCleaner = true } label: {
-                    Label("Clean Cache & Temp", systemImage: "trash.slash.fill")
-                        .font(.system(size: 13, weight: .black, design: .rounded)).foregroundStyle(remotePrimaryText(remoteTheme.config))
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config))
-                        .overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                }.buttonStyle(.plain)
-            }
-        case "footer":
-            if remoteTheme.config.showSystemFooter != false {
-                VStack(spacing: 10) {
-                    HStack(spacing: 10) {
-                        Circle().fill(.green).frame(width: 9, height: 9).shadow(color: .green, radius: 6)
-                        Text("SISTEMA PRONTO").font(.system(size: 10, weight: .black, design: .rounded)).tracking(1.2).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.72))
-                        Spacer()
-                        Text("TIENDAT • PRONTO").font(.system(size: 9, weight: .bold, design: .rounded)).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.8))
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 13)
-                    .background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config))
-                    .overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                    Text("Developed by TienDat").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.72))
-                    Text("Zalo TienDat").font(.system(size: 10, weight: .semibold, design: .rounded)).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.85))
-                    Button { UIApplication.shared.open(URL(string: "https://zalo.me/0986321175")!) } label: {
-                        Label("Zalo", systemImage: "paperplane.fill").font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(remotePrimaryText(remoteTheme.config))
-                            .padding(.horizontal, 12).padding(.vertical, 9).background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config))
-                            .overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                    }.buttonStyle(.plain)
-                }
-                .padding(.top, 4).padding(.bottom, 8)
-            }
-        default:
-            EmptyView()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.10)))
         }
     }
 
-    private var licenseExpiryText: String {
-        guard licenseManager.isLicensed else { return "Chưa xác thực" }
-        guard let expiry = licenseManager.expiresAt else { return "Vĩnh viễn" }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "vi_VN")
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: expiry)
-    }
-
-    private func statusRow(icon: String, title: String, value: String, color: Color = .white) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 17, weight: .bold)).foregroundStyle(color).frame(width: 24)
-            Text(title).font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.58))
+    private func statusRow(_ title: String, _ value: String, icon: String, valueColor: Color = .white) -> some View {
+        HStack {
+            Image(systemName: icon)
+                .frame(width: 24)
+                .foregroundStyle(.green)
+            Text(title)
+                .foregroundStyle(.white.opacity(0.55))
             Spacer()
-            Text(value).font(.system(size: 14, weight: .black, design: .rounded)).foregroundStyle(remotePrimaryText(remoteTheme.config))
-        }.padding(.top, 14)
+            Text(value)
+                .fontWeight(.bold)
+                .foregroundStyle(valueColor)
+        }
+        .font(.subheadline)
     }
 
     private func openGame(scheme: String) {
@@ -615,21 +264,12 @@ struct HomeView: View {
     }
 }
 
-// MARK: - TRANG CHỨC NĂNG
+// MARK: - Features
 struct FeaturesView: View {
-    @EnvironmentObject private var licenseManager: LicenseManager
-    @Environment(\.scenePhase) private var scenePhase
-    @ObservedObject private var remoteTheme = RemoteAppTheme.shared
+    @ObservedObject private var theme = RemoteAppTheme.shared
     @ObservedObject var patchStore: PatchProjectStore
+    @EnvironmentObject private var licenseManager: LicenseManager
 
-    private var themeCardOpacity: Double {
-        min(0.5, max(0.05, remoteTheme.config.cardOpacity ?? 0.1))
-    }
-
-    private var themeAccent: Color {
-        Color(remoteHex: remoteTheme.config.accent)
-    }
-    @State private var currentScreen = 0
     @State private var selectedCategory: PatchCategory = .aim
 
     private enum PatchCategory: String, CaseIterable {
@@ -637,7 +277,6 @@ struct FeaturesView: View {
         case mod = "MOD"
         case location = "ĐỊNH VỊ"
 
-        var title: String { rawValue }
         var icon: String {
             switch self {
             case .aim: return "scope"
@@ -647,553 +286,138 @@ struct FeaturesView: View {
         }
     }
 
-    private func category(for patch: AdminPatch) -> PatchCategory {
-        switch patch.category.lowercased() {
-        case "aim": return .aim
-        case "mod": return .mod
-        case "location", "định vị", "dinh vi": return .location
-        default: break // Patch cũ: tiếp tục phân loại theo tên để không đổi vị trí hiển thị.
-        }
-
-        let name = patch.name.folding(
-            options: [.caseInsensitive, .diacriticInsensitive],
-            locale: Locale(identifier: "vi_VN")
-        ).lowercased().replacingOccurrences(of: "đ", with: "d")
-
-        // Chỉ hai patch ĐV Nhân Vật và ĐV Súng thuộc mục ĐỊNH VỊ.
-        if name.contains("dv nhan vat") || name.contains("dv sung") {
-            return .location
-        }
-
-        // Nhe Anten và Neck Anten là patch AIM, không phải MOD.
-        if ["aim", "aimbot", "headshot", "aimlock", "tam", "body", "anten", "neck"].contains(where: { name.contains($0) }) {
-            return .aim
-        }
-
-        return .mod
-    }
-
-    private func displayPatchName(_ patch: AdminPatch) -> String {
-        if let custom = remoteTheme.config.patchNames?[patch.id.uuidString.lowercased()],
-           !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return custom.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        let name = patch.name
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        for suffix in [".3105", ".3106"] where trimmed.lowercased().hasSuffix(suffix) {
-            return String(trimmed.dropLast(suffix.count))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return trimmed
-    }
-
     var body: some View {
-        ZStack {
-            Color(remoteHex: remoteTheme.config.backgroundColor ?? "#000000").ignoresSafeArea()
-            GeometryReader { proxy in
-                Group {
-                    if let raw = remoteTheme.config.featuresBackgroundURL ?? remoteTheme.config.homeBackgroundURL ?? remoteTheme.config.backgroundURL,
-                       let url = URL(string: raw), url.scheme?.lowercased() == "https" {
-                        if (remoteTheme.config.featuresBackgroundType ?? remoteTheme.config.homeBackgroundType ?? remoteTheme.config.backgroundType) == "video" {
-                            ZStack {
-                                loadImageFromBundle(named: "background_features").resizable().scaledToFill()
-                                LoopingBackgroundVideo(url: playableThemeVideoURL(url))
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
+                    HStack(spacing: 10) {
+                        ForEach(PatchCategory.allCases, id: \.self) { category in
+                            Button {
+                                selectedCategory = category
+                            } label: {
+                                VStack(spacing: 8) {
+                                    Image(systemName: category.icon)
+                                        .font(.title2)
+                                    Text(category.rawValue)
+                                        .font(.caption.bold())
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 92)
+                                .background(selectedCategory == category
+                                            ? Color.green.opacity(0.28)
+                                            : Color.white.opacity(0.07),
+                                            in: RoundedRectangle(cornerRadius: 16))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16)
+                                        .stroke(selectedCategory == category ? Color.green : Color.white.opacity(0.10))
+                                )
                             }
-                        } else {
-                            AsyncImage(url: url) { image in
-                                image.resizable().scaledToFill()
-                            } placeholder: {
-                                loadImageFromBundle(named: "background_features").resizable().scaledToFill()
-                            }
+                            .foregroundStyle(.white)
                         }
+                    }
+
+                    Text("PATCH")
+                        .font(.caption.bold())
+                        .foregroundStyle(.green)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if patchStore.adminPatches.isEmpty {
+                        Text("Chưa có Patch")
+                            .foregroundStyle(.white.opacity(0.55))
+                            .frame(maxWidth: .infinity, minHeight: 120)
                     } else {
-                        loadImageFromBundle(named: "background_features").resizable().scaledToFill()
+                        ForEach(patchStore.adminPatches) { patch in
+                            HStack {
+                                Image(systemName: "scope")
+                                    .foregroundStyle(.green)
+                                Text(patch.name)
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { patchStore.isPatchActive(patch) },
+                                    set: { enabled in
+                                        if enabled { patchStore.applyAdminPatch(patch) }
+                                        else if let item = patchStore.localItem(for: patch) { patchStore.restorePatch(item) }
+                                    }
+                                ))
+                                .labelsHidden()
+                                .tint(.green)
+                            }
+                            .padding(14)
+                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                        }
                     }
                 }
-                .frame(width: proxy.size.width, height: proxy.size.height).clipped()
-            }.ignoresSafeArea()
-                .overlay(Color(remoteHex: remoteTheme.config.backgroundOverlayColor ?? "#000000").opacity(min(0.95, max(0, remoteTheme.config.overlay ?? 0.4))))
-
-            VStack(spacing: 0) {
-                if currentScreen > 0 {
-                    HStack {
-                        Button { withAnimation { currentScreen -= 1 } } label: {
-                            HStack(spacing: 6) { Image(systemName: "chevron.left"); Text(currentScreen == 1 ? "Chức năng" : "Danh mục") }
-                                .font(.system(size: 16, weight: .bold)).foregroundStyle(remotePrimaryText(remoteTheme.config))
-                        }
-                        Spacer()
-                        Text(currentScreen == 1 ? "Free Fire VN" : "\(remoteTheme.config.patchTitle ?? "PATCH") · \(selectedCategory.title)")
-                            .font(.headline).foregroundStyle(remotePrimaryText(remoteTheme.config))
-                        Spacer()
-                        Image(systemName: "chevron.left").opacity(0)
-                    }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 20)
-                }
-
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: CGFloat(min(40, max(4, remoteTheme.config.sectionSpacing ?? 16)))) {
-                        if currentScreen == 0 {
-                            if remoteTheme.config.showGameCard != false {
-                            Button { withAnimation { currentScreen = 1 } } label: {
-                                HStack {
-                                    Image(systemName: "flame.fill").font(.title2).foregroundStyle(remotePrimaryText(remoteTheme.config))
-                                    VStack(alignment: .leading) { Text(remoteTheme.config.gameTitle ?? "Free Fire VN").font(.headline).foregroundStyle(remotePrimaryText(remoteTheme.config)); Text(remoteTheme.config.gameBundleLabel ?? "com.garena.ffvn").font(.caption).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.7)) }
-                                    Spacer()
-                                    Image(systemName: "chevron.right").foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.5))
-                                }
-                                .padding(remoteCardPadding(remoteTheme.config)).background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config)).overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                            }.buttonStyle(.plain)
-                            }
-
-                        } else if currentScreen == 1 {
-                            HStack(spacing: 10) {
-                                if remoteTheme.config.showAimCategory != false {
-                                menuButton(title: "AIM", subtitle: remoteTheme.config.patchAimNote ?? "", icon: "scope") {
-                                    selectedCategory = .aim
-                                    withAnimation { currentScreen = 2 }
-                                }
-                                }
-                                if remoteTheme.config.showModCategory != false {
-                                menuButton(title: "MOD", subtitle: remoteTheme.config.patchModNote ?? "", icon: "puzzlepiece.extension") {
-                                    selectedCategory = .mod
-                                    withAnimation { currentScreen = 2 }
-                                }
-                                }
-                                if remoteTheme.config.showLocationCategory != false {
-                                menuButton(title: "ĐỊNH VỊ", subtitle: remoteTheme.config.patchLocationNote ?? "", icon: "mappin.and.ellipse") {
-                                    selectedCategory = .location
-                                    withAnimation { currentScreen = 2 }
-                                }
-                                }
-                            }
-                        } else if currentScreen == 2 {
-                            if selectedCategory == .location {
-                                patchList()
-                            } else {
-                                patchList()
-                            }
-                        }
-                    }.padding(.horizontal, 18).padding(.bottom, 20)
-                }
+                .padding(20)
             }
-        }
-        // Custom Binding đánh chặn thông báo thành công
-        .alert(item: Binding(
-            get: {
-                if patchStore.alert?.titleKey == "common.done" {
-                    return nil // Trả về nil để SwiftUI không hiển thị popup
-                }
-                return patchStore.alert
-            },
-            set: { patchStore.alert = $0 }
-        )) { alert in
-            Alert(
-                title: Text("Lỗi"),
-                message: Text(alert.message(language: .vietnamese)),
-                dismissButton: .default(Text("OK")) { patchStore.alert = nil }
+            .background(
+                LinearGradient(colors: [Color(red: 0.055, green: 0.085, blue: 0.14), .black],
+                               startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
             )
+            .navigationTitle("Tính năng")
         }
     }
-
-    private func categoryButton(_ category: PatchCategory) -> some View {
-        let count = patchStore.adminPatches.filter { self.category(for: $0) == category }.count
-        return Button {
-            selectedCategory = category
-            withAnimation { currentScreen = 2 }
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: category.icon)
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(Color(remoteHex: remoteTheme.config.iconColor ?? remoteTheme.config.accent))
-                    .frame(width: 48, height: 48)
-                    .background(Color(remoteHex: remoteTheme.config.iconColor ?? remoteTheme.config.accent).opacity(0.18), in: remoteCardShape(remoteTheme.config))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(category.title)
-                        .font(.system(size: 17, weight: .black, design: .rounded))
-                        .foregroundStyle(remotePrimaryText(remoteTheme.config))
-                    Text("\(count) PATCH")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.65))
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.65))
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity)
-            .background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config))
-            .overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func menuButton(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 9) {
-                Image(systemName: icon).font(.system(size: 30)).foregroundStyle(Color(remoteHex: remoteTheme.config.iconColor ?? remoteTheme.config.accent))
-                Text(title).font(.headline).foregroundStyle(remotePrimaryText(remoteTheme.config))
-                if !subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(subtitle)                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.72))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 120)
-            .padding(.horizontal, 4)
-            .background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config))
-            .overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-        }.buttonStyle(.plain)
-    }
-
-    private func patchList() -> some View {
-        VStack(spacing: 10) {
-            if patchStore.isBusy && patchStore.adminPatches.isEmpty {
-                ProgressView("Đang tải danh sách Patch…")
-                    .tint(Color(remoteHex: remoteTheme.config.accent))
-                    .foregroundStyle(remotePrimaryText(remoteTheme.config))
-                    .padding(.vertical, 24)
-            } else if patchStore.adminPatches.isEmpty {
-                Text("Chưa có Patch đang bật trên Admin")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.75))
-                    .padding(.vertical, 24)
-            } else {
-                let filteredPatches = patchStore.adminPatches.filter {
-                    category(for: $0) == selectedCategory
-                }
-                if filteredPatches.isEmpty {
-                    Text("Chưa có Patch thuộc mục này")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.75))
-                        .padding(.vertical, 24)
-                } else {
-                    ForEach(Array(filteredPatches.enumerated()), id: \.element.id) { index, patch in
-                        let displayName = displayPatchName(patch)
-                        patchRow(patch: patch, displayName: displayName)
-                    }
-                    if selectedCategory == .location {
-                        LocationReplacementFilesView(licenseManager: licenseManager)
-                            .padding(.top, 2)
-                    }
-                }
-            }
-
-            HStack(spacing: 8) {
-                Circle().fill(patchStore.isBusy ? .orange : (patchStore.activePatchIDs.isEmpty ? .white.opacity(0.5) : .green)).frame(width: 7, height: 7)
-                Text(patchStore.isBusy ? "PROCESSING PATCH…" : (patchStore.activePatchIDs.isEmpty ? "READY -- SELECT A PATCH" : "PATCH APPLIED")).font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.85))
-            }.padding(.horizontal, 14).padding(.vertical, 12).background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config)).overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config))).padding(.top, 10)
-        }
-    }
-
-    private func patchRow(patch: AdminPatch, displayName: String) -> some View {
-        let item = patchStore.localItem(for: patch)
-        let isEnabled = patchStore.isPatchActive(patch)
-
-        return HStack(spacing: 12) {
-            Image(systemName: "scope")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(Color(remoteHex: remoteTheme.config.iconColor ?? remoteTheme.config.accent))
-                .frame(width: 40, height: 40)
-                .background(Color(remoteHex: remoteTheme.config.iconColor ?? remoteTheme.config.accent).opacity(0.16), in: remoteCardShape(remoteTheme.config))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(displayName)
-                    .font(.system(size: 16, weight: .black, design: .rounded))
-                    .foregroundStyle(Color(remoteHex: remoteTheme.config.primaryTextColor ?? "#ffffff"))
-                if item == nil {
-                    Text("Chưa tải được gói Patch")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.red.opacity(0.9))
-                }
-            }
-
-            Spacer()
-
-            Button {
-                guard !patchStore.isBusy else { return }
-                if isEnabled, let item {
-                    patchStore.restorePatch(item)
-                } else {
-                    patchStore.applyAdminPatch(patch)
-                }
-            } label: {
-                ZStack {
-                    Capsule()
-                        .fill(Color(remoteHex: isEnabled
-                            ? (remoteTheme.config.patchOnTrackColor ?? remoteTheme.config.accent)
-                            : (remoteTheme.config.patchOffTrackColor ?? "#ffffff"))
-                            .opacity(isEnabled ? 1 : 0.2))
-                        .frame(
-                            width: CGFloat(min(90, max(42, remoteTheme.config.patchSwitchWidth ?? 50))),
-                            height: CGFloat(min(48, max(24, remoteTheme.config.patchSwitchHeight ?? 30)))
-                        )
-                    Circle()
-                        .fill(Color(remoteHex: isEnabled
-                            ? (remoteTheme.config.patchOnKnobColor ?? "#000000")
-                            : (remoteTheme.config.patchOffKnobColor ?? "#ffffff")))
-                        .frame(
-                            width: CGFloat(min(38, max(18, (remoteTheme.config.patchSwitchHeight ?? 30) - 6))),
-                            height: CGFloat(min(38, max(18, (remoteTheme.config.patchSwitchHeight ?? 30) - 6)))
-                        )
-                        .offset(x: isEnabled
-                            ? CGFloat(min(20, max(8, ((remoteTheme.config.patchSwitchWidth ?? 50) - (remoteTheme.config.patchSwitchHeight ?? 30)) / 2)))
-                            : -CGFloat(min(20, max(8, ((remoteTheme.config.patchSwitchWidth ?? 50) - (remoteTheme.config.patchSwitchHeight ?? 30)) / 2))))
-                        .shadow(radius: 2)
-                }
-            }
-            .buttonStyle(.plain)
-            .disabled(patchStore.isBusy)
-        }
-        .padding(.horizontal, remoteCardPadding(remoteTheme.config))
-        .padding(.vertical, max(6, remoteCardPadding(remoteTheme.config) * 0.75))
-        .background(
-            remoteCardFill(remoteTheme.config),
-            in: remoteCardShape(remoteTheme.config)
-        )
-        .overlay(
-            remoteCardShape(remoteTheme.config)
-                .stroke(
-                    remoteCardBorder(remoteTheme.config),
-                    lineWidth: remoteCardBorderWidth(remoteTheme.config)
-                )
-        )
-        .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-        .opacity(patchStore.isBusy ? 0.5 : 1)
-    }
-
-
 }
 
-// MARK: - CÀI ĐẶT
+// MARK: - Settings
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
-    @ObservedObject private var remoteTheme = RemoteAppTheme.shared
-    @ObservedObject private var audioManager = AudioManager.shared
     @ObservedObject private var appLog = AppLog.shared
     @State private var showDiag = false
     @State private var showLogs = false
     @State private var showUnlock = false
 
     var body: some View {
-        ZStack {
-            Color(remoteHex: remoteTheme.config.backgroundColor ?? "#000000").ignoresSafeArea()
-            GeometryReader { proxy in
-                Group {
-                    if let raw = remoteTheme.config.settingsBackgroundURL,
-                       let url = URL(string: raw), url.scheme?.lowercased() == "https" {
-                        if remoteTheme.config.settingsBackgroundType == "video" {
-                            ZStack {
-                                loadImageFromBundle(named: "background_settings").resizable().scaledToFill()
-                                LoopingBackgroundVideo(url: playableThemeVideoURL(url))
-                            }
-                        } else {
-                            AsyncImage(url: url) { image in
-                                image.resizable().scaledToFill()
-                            } placeholder: {
-                                loadImageFromBundle(named: "background_settings").resizable().scaledToFill()
-                            }
-                        }
-                    } else {
-                        loadImageFromBundle(named: "background_settings").resizable().scaledToFill()
-                    }
-                }
-                .frame(width: proxy.size.width, height: proxy.size.height).clipped()
-            }.ignoresSafeArea().overlay(Color(remoteHex: remoteTheme.config.backgroundOverlayColor ?? "#000000").opacity(min(0.95, max(0, remoteTheme.config.overlay ?? 0.5))))
-            
+        NavigationStack {
             ScrollView(showsIndicators: false) {
-                VStack(spacing: CGFloat(min(40, max(4, remoteTheme.config.sectionSpacing ?? 24)))) {
-                    HStack(spacing: 16) {
-                        Image(systemName: "app.fill").font(.system(size: 30)).foregroundStyle(remotePrimaryText(remoteTheme.config)).frame(width: 60, height: 60).background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config)).overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                        VStack(alignment: .leading) { Text("TienDat IPA").font(.title3.bold()).foregroundStyle(remotePrimaryText(remoteTheme.config)); Text("Phiên bản 2.0").font(.subheadline).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.7)) }
-                        Spacer()
-                    }.padding(.top, 20)
-                    
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("ÂM THANH").font(.caption).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.5))
-                        HStack { Text("Nhạc Nền").foregroundStyle(remotePrimaryText(remoteTheme.config)); Spacer(); Toggle("", isOn: $audioManager.isPlaying).tint(Color(remoteHex: remoteTheme.config.accent)) }
-                            .padding(remoteCardPadding(remoteTheme.config)).background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config)).overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                    }
-                    
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("GIAO DIỆN").font(.caption).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.5))
-                        HStack(spacing: 0) {
-                            Text("Sáng").frame(maxWidth: .infinity).padding(.vertical, 10)
-                            Text("Tối").frame(maxWidth: .infinity).padding(.vertical, 10).background(remoteCardFill(remoteTheme.config), in: remoteButtonShape(remoteTheme.config))
-                            Text("Theo hệ thống").frame(maxWidth: .infinity).padding(.vertical, 10)
-                        }.font(.subheadline.bold()).foregroundStyle(remotePrimaryText(remoteTheme.config)).padding(4).background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config)).overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                    }
+                VStack(spacing: 12) {
+                    settingsRow("Model", AppInfo.displayMachineName, icon: "cpu")
+                    settingsRow("Phiên bản iOS", AppInfo.osVersion, icon: "apple.logo")
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("HỆ THỐNG & BẢO MẬT").font(.caption).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.5))
-                        
-                        if appState.needsUnlock {
-                            Button {
-                                showUnlock = true
-                            } label: {
-                                HStack {
-                                    Image(systemName: "lock.open.fill")
-                                    Text("Mở khoá Sandbox (Kernel)")
-                                    Spacer()
-                                    Image(systemName: "chevron.right").opacity(0.5)
-                                }
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(remotePrimaryText(remoteTheme.config))
-                                .padding(remoteCardPadding(remoteTheme.config))
-                                 .background(Color(remoteHex: remoteTheme.config.buttonColor ?? "#22c55e").opacity(0.3), in: remoteButtonShape(remoteTheme.config))
-                                 .overlay(remoteButtonShape(remoteTheme.config).stroke(Color(remoteHex: remoteTheme.config.buttonColor ?? "#22c55e"), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-                            }
-                            .buttonStyle(.plain)
+                    if appState.needsUnlock {
+                        settingsButton("Mở khoá Sandbox", icon: "lock.open.fill") {
+                            showUnlock = true
                         }
-
-                        Button {
-                            showDiag = true
-                        } label: {
-                            HStack {
-                                Image(systemName: "stethoscope")
-                                Text("Sandbox Diagnostics")
-                                Spacer()
-                                Image(systemName: "chevron.right").opacity(0.5)
-                            }
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(remotePrimaryText(remoteTheme.config))
-                            .padding(remoteCardPadding(remoteTheme.config))
-                            .background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config))
-                            .overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            showLogs = true
-                        } label: {
-                            HStack {
-                                Image(systemName: "doc.text.magnifyingglass")
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("Nhật ký hoạt động & lỗi")
-                                    Text("\(AppLog.shared.entries.count) bản ghi gần đây")
-                                        .font(.caption2)
-                                        .foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.6))
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right").opacity(0.5)
-                            }
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(remotePrimaryText(remoteTheme.config))
-                            .padding(remoteCardPadding(remoteTheme.config))
-                            .background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config))
-                            .overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                        }
-                        .buttonStyle(.plain)
                     }
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("THIẾT BỊ").font(.caption).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.5))
-                        VStack(spacing: 0) {
-                            HStack { Text("Model phần cứng").foregroundStyle(remotePrimaryText(remoteTheme.config)); Spacer(); Text(AppInfo.displayMachineName).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.7)) }.padding(remoteCardPadding(remoteTheme.config))
-                            Divider().background(remoteCardBorder(remoteTheme.config).opacity(0.35))
-                            HStack { Text("Phiên bản iOS").foregroundStyle(remotePrimaryText(remoteTheme.config)); Spacer(); Text(AppInfo.osVersion).foregroundStyle(remoteSecondaryText(remoteTheme.config).opacity(0.7)) }.padding(remoteCardPadding(remoteTheme.config))
-                        }.background(remoteCardFill(remoteTheme.config), in: remoteCardShape(remoteTheme.config)).overlay(remoteCardShape(remoteTheme.config).stroke(remoteCardBorder(remoteTheme.config), lineWidth: remoteCardBorderWidth(remoteTheme.config)))
-            .shadow(color: remoteCardShadow(remoteTheme.config).0, radius: remoteCardShadow(remoteTheme.config).1)
-                    }
-                    Spacer()
-                }.padding(.horizontal, 20)
+                    settingsButton("Sandbox Diagnostics", icon: "stethoscope") { showDiag = true }
+                    settingsButton("Nhật ký hoạt động", icon: "doc.text.magnifyingglass") { showLogs = true }
+                }
+                .padding(20)
             }
+            .background(
+                LinearGradient(colors: [Color(red: 0.055, green: 0.085, blue: 0.14), .black],
+                               startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            )
+            .navigationTitle("Cài đặt")
         }
         .sheet(isPresented: $showDiag) { SandboxDiagnosticsView() }
         .sheet(isPresented: $showLogs) { LogView() }
         .sheet(isPresented: $showUnlock) { NavigationStack { UnlockView() } }
     }
-}
 
-// MARK: - PATCH UNLOCK PROMPT
-
-struct PatchUnlockPrompt: View {
-    @ObservedObject var store: PatchProjectStore
-    @Environment(\.appLanguage) private var language
-    @State private var input: String = ""
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 20) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 44))
-                    .foregroundStyle(.white)
-
-                Text("PATCH ĐƯỢC KHOÁ")
-                    .font(.system(size: 14, weight: .black, design: .rounded))
-                    .tracking(1.4)
-                    .foregroundStyle(.white)
-
-                Text("Nhập mật khẩu để mở khoá patch này")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.65))
-                    .multilineTextAlignment(.center)
-
-                SecureField("Mật khẩu", text: $input)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .padding()
-                    .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(Color.white.opacity(0.3), lineWidth: 0.5)
-                    )
-                    .foregroundStyle(.white)
-                    .disabled(store.isBusy)
-
-                if let errorKey = store.unlockErrorKey {
-                    Text(language.text(errorKey))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.red.opacity(0.9))
-                        .multilineTextAlignment(.center)
-                        .transition(.opacity)
-                }
-
-                HStack(spacing: 12) {
-                    Button {
-                        store.cancelUnlock()
-                    } label: {
-                        Text("Huỷ")
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-                            .foregroundStyle(.white)
-                    }
-                    .disabled(store.isBusy)
-
-                    Button {
-                        store.unlock(password: input)
-                    } label: {
-                        Group {
-                            if store.isBusy {
-                                ProgressView().tint(.black)
-                            } else {
-                                Text("Mở khoá")
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
-                        .foregroundStyle(.black)
-                    }
-                    .disabled(input.isEmpty || store.isBusy)
-                    .opacity(input.isEmpty ? 0.4 : 1)
-                }
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-            }
-            .padding(28)
+    private func settingsRow(_ title: String, _ value: String, icon: String) -> some View {
+        HStack {
+            Image(systemName: icon).foregroundStyle(.green).frame(width: 24)
+            Text(title).foregroundStyle(.white)
+            Spacer()
+            Text(value).foregroundStyle(.white.opacity(0.55))
         }
-        .presentationDetents([.medium])
-        .preferredColorScheme(.dark)
-        .onAppear { store.clearUnlockError() }
+        .padding(14)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func settingsButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Image(systemName: icon).foregroundStyle(.green).frame(width: 24)
+                Text(title).foregroundStyle(.white)
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.white.opacity(0.35))
+            }
+            .padding(14)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+        }
     }
 }
