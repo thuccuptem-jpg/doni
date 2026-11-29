@@ -192,7 +192,7 @@ private struct LoopingBackgroundVideo: UIViewRepresentable {
         queue.play()
     }
 
-    static func dismantleUIView(_ view: PlayerView, coordinator: Coordinator) {
+    static func dismantleUIView(_ view: PlayerView, coordinator: Coordinator)  {
         coordinator.player?.pause()
         view.playerLayer.player = nil
         coordinator.looper = nil
